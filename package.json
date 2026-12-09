@@ -28,6 +28,7 @@
     "cli": "node cli.js",
     "scan": "node cli.js scan",
     "test": "node --test",
+    "smoke": "electron . --smoke-test",
     "dist": "electron-builder --publish never",
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",
@@ -37,7 +38,7 @@
   "build": {
     "appId": "com.gpuhunter.app",
     "productName": "GPU Hunter",
-    "copyright": "Copyright © 2025",
+    "copyright": "Copyright © 2025-2026",
     "icon": "renderer/gpulogo.png",
     "files": [
       "main.js",
@@ -78,17 +79,16 @@
     }
   },
   "dependencies": {
-    "@aws-sdk/client-ec2": "^3.600.0",
-    "@aws-sdk/credential-providers": "^3.600.0",
-    "@google-cloud/compute": "^6.11.0",
-    "electron-updater": "^6.3.0",
-    "google-auth-library": "^10.0.0"
+    "@aws-sdk/client-ec2": "^3.1187.0",
+    "@aws-sdk/credential-providers": "^3.1187.0",
+    "electron-updater": "^6.8.11",
+    "google-auth-library": "^11.4.0"
   },
   "devDependencies": {
-    "@fontsource-variable/inter": "^5.2.8",
-    "@fontsource-variable/jetbrains-mono": "^5.2.8",
-    "electron": "^42.5.2",
-    "electron-builder": "^26.15.3",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
     "leaflet": "^1.9.4"
   }
 }

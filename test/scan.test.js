@@ -102,3 +102,17 @@ test("same type in AWS and GCP-style rows do not collide across clouds", () => {
   assert.equal(rows.length, 2);
   assert.deepEqual(new Set(rows.map((r) => r.cloud)), new Set(["aws", "gcp"]));
 });
+
+const { selectScanRegions } = require("../core/scan");
+
+test("selectScanRegions uses AWS's own opt-in status, so uncatalogued opt-in regions stay off", () => {
+  const enabled = [
+    { name: "us-east-1", optIn: false },
+    { name: "ap-east-1", optIn: true },       // catalogued opt-in
+    { name: "xx-newregion-1", optIn: true },  // not in catalog, opt-in per AWS
+    { name: "yy-default-1", optIn: false },   // not in catalog, default region
+  ];
+  assert.deepEqual(selectScanRegions(enabled, {}), ["us-east-1", "yy-default-1"]);
+  assert.deepEqual(selectScanRegions(enabled, { includeOptIn: true }).length, 4);
+  assert.deepEqual(selectScanRegions(enabled, { preferredRegions: ["xx-newregion-1"] }), ["xx-newregion-1"]);
+});

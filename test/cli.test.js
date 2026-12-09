@@ -53,3 +53,54 @@ test("chunkByFamily splits an oversized family at the 25-type API cap", () => {
   assert.ok(chunks.every((c) => c.length <= 25));
   assert.equal(chunks.flat().length, 30);
 });
+
+const { regionFromAz } = require("../cli");
+
+test("regionFromAz infers the region only for standard AZs", () => {
+  assert.equal(regionFromAz("us-east-1a"), "us-east-1");
+  assert.equal(regionFromAz("ap-southeast-2c"), "ap-southeast-2");
+  assert.equal(regionFromAz("us-west-2-lax-1a"), null);
+  assert.equal(regionFromAz("us-east-1-wl1-bos-wlz-1"), null);
+});
+
+test("discoverCatalog says when GCP was skipped instead of reporting 'up to date'", async () => {
+  const { discoverCatalog } = require("../core/discover");
+  const res = await discoverCatalog({ cloud: "gcp", gcpProjectId: null });
+  assert.deepEqual(res.families, {});
+  assert.match(res.errors.map((e) => e.message).join(), /GCP skipped/);
+});
+
+// Input checks that must fail fast — before any cloud API call.
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const runCli = (...args) =>
+  spawnSync(process.execPath, [path.join(__dirname, "..", "cli.js"), ...args], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...process.env, AWS_PROFILE: "gpu-hunter-test-nonexistent" },
+  });
+
+test("CLI: number flags given without a value are rejected, not treated as 1", () => {
+  for (const args of [
+    ["probe", "--az", "us-east-1a", "--type", "g5.xlarge", "--count", "--yes"],
+    ["scan", "--families", "g5", "--min-score"],
+    ["scan", "--families", "g5", "--target-capacity", "--json"],
+  ]) {
+    const r = runCli(...args);
+    assert.equal(r.status, 1, args.join(" "));
+    assert.match(r.stderr, /must be a whole number/, args.join(" "));
+  }
+});
+
+test("CLI: a mistyped --cloud is rejected for list-types --live too", () => {
+  const r = runCli("list-types", "--live", "--cloud", "gpc");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--cloud must be one of/);
+});
+
+test("CLI: --help lists every accepted sort key", () => {
+  const help = runCli("--help").stdout;
+  for (const k of ["spotScore", "region", "az", "instanceType", "family", "cloud", "ondemandOffered"]) {
+    assert.ok(help.includes(k), k);
+  }
+});

@@ -27,6 +27,8 @@
   --text-3: #6b7280;
 
   --map-bg: #0a0c10;
+  --map-land: #1f2531;
+  --map-border: #3a4252;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-2: 0 6px 24px rgba(0, 0, 0, 0.35);
 
@@ -61,6 +63,8 @@
   --text-3: #6b7280;
 
   --map-bg: #e8eef3;
+  --map-land: #ffffff;
+  --map-border: #c9d1db;
   --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-2: 0 4px 18px rgba(15, 23, 42, 0.08);
 
@@ -630,6 +634,12 @@ table#detailTable td.mono, table#detailTable td:nth-child(2), table#detailTable 
 }
 .pill.yes { background: var(--score-high-bg); color: var(--score-high-fg); border-color: var(--score-high-bd); }
 .pill.no  { background: var(--score-low-bg);  color: var(--score-low-fg);  border-color: var(--score-low-bd); }
+.pill.warn { background: var(--score-mid-bg); color: var(--score-mid-fg); border-color: var(--score-mid-bd); }
+.badge-new {
+  font-size: 9px; text-transform: uppercase; letter-spacing: .04em;
+  padding: 0 4px; border-radius: 3px; margin-left: 4px;
+  background: var(--score-high-bg); color: var(--score-high-fg); border: 1px solid var(--score-high-bd);
+}
 .pill.aws { background: #1a2f4a; color: #7eb8f7; border-color: #3a6ea8; }
 .pill.gcp { background: #1a3a2a; color: #6ecf8a; border-color: #2e7d52; }
 

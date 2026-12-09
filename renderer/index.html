@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <title>GPU Hunter</title>
-  <!-- All scripts, styles, and fonts are vendored locally; the only remote
-       traffic the renderer may make is map-tile images. -->
+  <!-- Everything is bundled locally — scripts, styles, fonts, and the world
+       map — so the renderer makes no network requests at all. -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self';
                  style-src 'self' 'unsafe-inline';
                  font-src 'self';
                  script-src 'self';
-                 img-src 'self' data: https://*.basemaps.cartocdn.com;
-                 connect-src 'self' https://*.basemaps.cartocdn.com" />
+                 img-src 'self' data:;
+                 connect-src 'self'" />
   <link rel="stylesheet" href="vendor/fonts/fonts.css" />
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   <link rel="stylesheet" href="styles.css" />
@@ -68,6 +68,7 @@
       <div class="row gap" style="margin-bottom: 4px">
         <button id="selectAll" class="ghost">Select all</button>
         <button id="clearAll" class="ghost">Clear all</button>
+        <button id="refreshTypes" class="ghost" title="Ask AWS / GCP which GPU instance types exist and add any new ones (runs automatically once a day)">↻ Discover</button>
       </div>
       <div id="familyList"></div>
     </section>
@@ -201,10 +202,17 @@
     <section class="panel" id="panel-probe">
       <h2 style="margin-top:0; font-weight:600; font-size:18px">Active capacity probe</h2>
       <p class="muted">
-        Each probe creates an On-Demand <strong>Capacity Reservation</strong> for ~2 minutes
-        and immediately cancels it. If AWS rejects with <code>InsufficientInstanceCapacity</code>,
-        capacity is not currently available. Cost is typically <strong>&lt; $0.01 per probe</strong>
-        (per-second billing while the CR is active).
+        <strong>AWS:</strong> each probe creates an On-Demand <strong>Capacity Reservation</strong> for the
+        requested count and cancels it immediately — a hard, real-time capacity check. If AWS answers
+        <code>InsufficientInstanceCapacity</code>, there is no capacity right now (and nothing is billed).
+        A successful probe is billed at the On-Demand rate with AWS's <strong>60-second minimum</strong>:
+        about <strong>1/60 of the hourly price × count</strong> — cents for small types, roughly $1 per
+        instance for the largest GPU types.
+      </p>
+      <p class="muted">
+        <strong>GCP:</strong> free and read-only. Checks that the machine type is offered in the zone and that
+        your regional GPU quota has room for the count. GCP has no way to test the capacity pool without
+        creating a VM, so a pass is not a capacity guarantee.
       </p>
 
       <div class="probeQueueHeader">
@@ -219,7 +227,7 @@
 
       <label class="probeConfirmRow">
         <input id="probeConfirm" type="checkbox" />
-        <span>I understand each probe creates a billable Capacity Reservation that is cancelled immediately.</span>
+        <span>I understand each successful AWS probe creates a Capacity Reservation billed for at least 60 seconds at the On-Demand rate, then cancelled.</span>
       </label>
 
       <div class="tableWrap" id="probeQueueWrap">

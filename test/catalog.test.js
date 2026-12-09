@@ -56,3 +56,25 @@ test("regionLabel and isOptIn behave for known and unknown regions", () => {
   assert.equal(isOptIn("us-east-1"), false);
   assert.equal(isOptIn("nowhere-1"), false);
 });
+
+const { mergeFamilies } = require("../renderer/catalog");
+
+test("familyOf handles GCP types that are not in the static catalog", () => {
+  assert.equal(familyOf("a9-supergpu-8g"), "a9-supergpu");
+  assert.equal(familyOf("a4x-maxgpu-4g-metal"), "a4x-maxgpu");
+  assert.equal(familyOf("g9-standard-48"), "g9-standard");
+  assert.equal(familyOf("p6-b200.48xlarge"), "p6-b200");
+});
+
+test("mergeFamilies adds unknown families and sizes without overriding curated metadata", () => {
+  const { families, added } = mergeFamilies(INSTANCE_FAMILIES, {
+    g5: { gpu: "NVIDIA A10G (from API)", vramGb: 22, sizes: ["g5.xlarge", "g5.96xlarge"] },
+    g9: { gpu: "NVIDIA X200", vramGb: 96, arch: "x86_64", sizes: ["g9.xlarge"] },
+    junk: null,
+  });
+  assert.deepEqual(added, ["g5.96xlarge", "g9.xlarge"]);
+  assert.equal(families.g5.gpu, INSTANCE_FAMILIES.g5.gpu); // curated wins
+  assert.ok(families.g5.sizes.includes("g5.96xlarge"));
+  assert.equal(families.g9.discovered, true);
+  assert.ok(!INSTANCE_FAMILIES.g5.sizes.includes("g5.96xlarge"), "base must not be mutated");
+});

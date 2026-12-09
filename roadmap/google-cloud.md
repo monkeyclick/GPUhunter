@@ -1,5 +1,10 @@
 # Google Cloud Platform Support — Implementation Roadmap
 
+> **Status: implemented.** Kept for history. One correction: the "dry-run insert" probe proposed
+> below turned out not to exist — Compute Engine's `instances.insert` has no `dryRun` parameter.
+> GPU Hunter's GCP probe is instead a read-only offering + regional-quota check (see `gcp.js`),
+> and the GCP client now calls the Compute REST API directly instead of `@google-cloud/compute`.
+
 ## Overview
 
 Add GCP as a second cloud provider alongside AWS. Users will be able to scan GCP zones

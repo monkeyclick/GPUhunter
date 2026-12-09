@@ -56,21 +56,14 @@ async function runScan({
       throw new Error(`Failed to list AWS regions. Check credentials. ${e.message || e}`);
     }
 
-    // Regions enabled on the account but missing from our catalog (usually
-    // newly launched ones) — warn rather than silently skipping them.
-    const unknownAws = enabled.filter((r) => !REGIONS[r]);
+    scanRegions = selectScanRegions(enabled, { preferredRegions, includeOptIn });
+
+    const unknownAws = scanRegions.filter((r) => !REGIONS[r]);
     if (unknownAws.length) {
       extraErrors.push({
-        message: `Skipped AWS region(s) not in the catalog: ${unknownAws.join(", ")} — update REGIONS in renderer/catalog.js to scan them.`,
+        message: `AWS region(s) not in the catalog: ${unknownAws.join(", ")} — scanned, but not shown on the map until REGIONS in renderer/catalog.js is updated.`,
       });
     }
-
-    const preferred = (preferredRegions || []).filter(Boolean);
-    scanRegions = enabled.filter((r) => {
-      if (!REGIONS[r]) return false;
-      if (preferred.length > 0) return preferred.includes(r);
-      return includeOptIn || !isOptIn(r);
-    });
 
     if (scanRegions.length === 0 && cloud === "aws") {
       throw new Error("No regions to scan — none of your preferred regions are enabled on this account.");
@@ -110,6 +103,10 @@ async function runScan({
   // ---- GCP scan -----------------------------------------------------------
   let gcpOfferings = {};
 
+  if (wantGcp && !gcpProjectId && instanceTypes.some((t) => !t.includes("."))) {
+    extraErrors.push({ message: "GCP skipped: no GCP project id was given." });
+  }
+
   if (wantGcp && gcpProjectId) {
     const gcpTypes = instanceTypes.filter((t) => !t.includes("."));
     if (gcpTypes.length === 0 && cloud === "gcp") {
@@ -135,6 +132,22 @@ async function runScan({
   extraErrors.push(...warnings);
 
   return { rows, errors: [...(spot.errors || []), ...extraErrors], scanRegions };
+}
+
+// Picks which enabled AWS regions to scan.
+//   enabled  [{ name, optIn }] from aws.listEnabledRegions
+// A non-empty preferred list wins. Otherwise opt-in regions are skipped unless
+// includeOptIn — using AWS's own OptInStatus, so regions newer than the
+// catalog are classified correctly. Regions missing from the catalog are still
+// scanned; they just can't be placed on the map.
+function selectScanRegions(enabled, { preferredRegions = [], includeOptIn = false } = {}) {
+  const preferred = (preferredRegions || []).filter(Boolean);
+  return enabled
+    .filter((r) => {
+      if (preferred.length > 0) return preferred.includes(r.name);
+      return includeOptIn || !(r.optIn || isOptIn(r.name));
+    })
+    .map((r) => r.name);
 }
 
 // Pure merge of the per-cloud API results into the unified row list.
@@ -209,4 +222,4 @@ function mergeRows({ offerings = {}, spot = { results: [] }, azIdMap = {}, gcpOf
   return { rows, warnings };
 }
 
-module.exports = { runScan, mergeRows };
+module.exports = { runScan, mergeRows, selectScanRegions };
