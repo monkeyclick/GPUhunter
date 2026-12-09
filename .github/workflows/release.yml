@@ -11,8 +11,10 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build:
+    name: Build (${{ matrix.platform }})
     strategy:
+      fail-fast: true
       matrix:
         include:
           - os: macos-latest
@@ -23,6 +25,10 @@ jobs:
             platform: linux
 
     runs-on: ${{ matrix.os }}
+
+    env:
+      HAS_SIGNING: ${{ secrets.CSC_LINK != '' }}
+      HAS_NOTARIZATION: ${{ secrets.APPLE_API_KEY_ID != '' || secrets.APPLE_ID != '' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -38,14 +44,58 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Build & publish
+      # Notarization with an App Store Connect API key needs the .p8 as a file.
+      # Skipped when the secret isn't set (the build then isn't notarized).
+      - name: Prepare Apple API key
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -n "$APPLE_API_KEY_P8" ]; then
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            echo "APPLE_API_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build & upload to draft release
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
-          # macOS code signing (add these secrets when you have an Apple Developer account)
-          # CSC_LINK: ${{ secrets.CSC_LINK }}
-          # CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          # macOS notarization (requires Apple Developer account)
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # macOS code signing — Developer ID Application certificate (.p12,
+          # base64) and its password. Only passed to the mac build so Windows
+          # never tries to sign with an Apple certificate.
+          CSC_LINK: ${{ matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && secrets.CSC_KEY_PASSWORD || '' }}
+          # macOS notarization — set EITHER the API-key trio (APPLE_API_KEY_P8,
+          # APPLE_API_KEY_ID, APPLE_API_ISSUER) OR the Apple ID trio below.
+          # electron-builder notarizes automatically when one set is present.
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run release -- --${{ matrix.platform }}
+
+      - name: Verify macOS signature
+        if: matrix.platform == 'mac' && env.HAS_SIGNING == 'true'
+        shell: bash
+        run: |
+          for app in $(find dist -maxdepth 2 -name "*.app" -type d); do
+            echo "Checking $app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            if [ "$HAS_NOTARIZATION" = "true" ]; then
+              spctl --assess --type execute --verbose=4 "$app"   # Gatekeeper accepts it
+              xcrun stapler validate "$app"                      # notarization ticket stapled
+            fi
+          done
+
+  # Builds upload to a draft release; publish it only once every platform
+  # succeeded, so auto-update never sees a half-finished release.
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

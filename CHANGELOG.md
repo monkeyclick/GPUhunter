@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-09
 
 ### Fixed
 - **World map works again.** The map tile service started requiring an API key, which blanked the
@@ -31,3 +31,6 @@
   `@google-cloud/compute` was replaced by direct REST calls, removing the gRPC/protobuf stack —
   production dependencies now have no known vulnerabilities.
 - CI tests on Node 22 and 24; releases use GitHub's built-in token.
+- macOS releases are code-signed and notarized (no more right-click → Open) and include the `.zip`
+  that the auto-updater needs. Releases are published only after all three platforms build.
+- The CLI is published to npm as `gpu-hunter` (`npx gpu-hunter`).
