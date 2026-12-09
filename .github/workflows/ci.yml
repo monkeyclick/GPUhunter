@@ -5,15 +5,22 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
+    name: Tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - name: Install dependencies
@@ -22,8 +29,29 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+
       - name: CLI smoke test
         run: |
+          node cli.js --version
           node cli.js --help > /dev/null
           node cli.js list-types > /dev/null
           node cli.js list-regions > /dev/null
+
+  app-smoke:
+    name: Desktop app boots
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Launch Electron and check the UI renders without errors
+        run: xvfb-run --auto-servernum npx electron . --smoke-test --no-sandbox

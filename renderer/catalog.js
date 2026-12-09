@@ -52,11 +52,23 @@ export const INSTANCE_FAMILIES = {
       "g6.12xlarge", "g6.16xlarge", "g6.24xlarge", "g6.48xlarge",
     ],
   },
+  g6f: {
+    gpu: "NVIDIA L4 (fractional)",
+    vramGb: 3,
+    arch: "x86_64",
+    sizes: ["g6f.large", "g6f.xlarge", "g6f.2xlarge", "g6f.4xlarge"],
+  },
   gr6: {
     gpu: "NVIDIA L4 (memory-optimized)",
     vramGb: 24,
     arch: "x86_64",
     sizes: ["gr6.4xlarge", "gr6.8xlarge"],
+  },
+  gr6f: {
+    gpu: "NVIDIA L4 (½ GPU, memory-optimized)",
+    vramGb: 12,
+    arch: "x86_64",
+    sizes: ["gr6f.4xlarge"],
   },
   g6e: {
     gpu: "NVIDIA L40S",
@@ -65,6 +77,15 @@ export const INSTANCE_FAMILIES = {
     sizes: [
       "g6e.xlarge", "g6e.2xlarge", "g6e.4xlarge", "g6e.8xlarge",
       "g6e.12xlarge", "g6e.16xlarge", "g6e.24xlarge", "g6e.48xlarge",
+    ],
+  },
+  g7: {
+    gpu: "NVIDIA RTX PRO 4500 Blackwell",
+    vramGb: 32,
+    arch: "x86_64",
+    sizes: [
+      "g7.2xlarge", "g7.4xlarge", "g7.8xlarge",
+      "g7.12xlarge", "g7.24xlarge", "g7.48xlarge",
     ],
   },
   g7e: {
@@ -104,7 +125,7 @@ export const INSTANCE_FAMILIES = {
     gpu: "NVIDIA H100",
     vramGb: 80,
     arch: "x86_64",
-    sizes: ["p5.48xlarge"],
+    sizes: ["p5.4xlarge", "p5.48xlarge"],
   },
   p5e: {
     gpu: "NVIDIA H200",
@@ -117,6 +138,42 @@ export const INSTANCE_FAMILIES = {
     vramGb: 141,
     arch: "x86_64",
     sizes: ["p5en.48xlarge"],
+  },
+  "p6-b200": {
+    gpu: "NVIDIA B200",
+    vramGb: 179,
+    arch: "x86_64",
+    sizes: ["p6-b200.48xlarge"],
+  },
+  "p6-b300": {
+    gpu: "NVIDIA B300 (Blackwell Ultra)",
+    vramGb: 268,
+    arch: "x86_64",
+    sizes: ["p6-b300.48xlarge"],
+  },
+  "p6e-gb200": {
+    gpu: "NVIDIA GB200 (UltraServer)",
+    vramGb: 185,
+    arch: "arm64",
+    sizes: ["p6e-gb200.36xlarge"],
+  },
+  "p7-rubin": {
+    gpu: "NVIDIA Rubin",
+    vramGb: 252,
+    arch: "x86_64",
+    sizes: ["p7-rubin.48xlarge"],
+  },
+  "p7-verarubin": {
+    gpu: "NVIDIA Vera Rubin",
+    vramGb: 288,
+    arch: "arm64",
+    sizes: ["p7-verarubin.88xlarge"],
+  },
+  "p7n-verarubin": {
+    gpu: "NVIDIA Vera Rubin (network-optimized)",
+    vramGb: 288,
+    arch: "arm64",
+    sizes: ["p7n-verarubin.88xlarge"],
   },
   i3: {
     spec: "NVMe SSD · storage-optimized",
@@ -215,6 +272,51 @@ export const INSTANCE_FAMILIES = {
     cloud: "gcp",
     sizes: ["a3-ultragpu-8g"],
   },
+  "a3-edgegpu": {
+    gpu: "NVIDIA H100 (80 GB SXM, edge)",
+    vramGb: 80,
+    arch: "x86_64",
+    cloud: "gcp",
+    sizes: ["a3-edgegpu-8g"],
+  },
+  "a4-highgpu": {
+    gpu: "NVIDIA B200",
+    vramGb: 180,
+    arch: "x86_64",
+    cloud: "gcp",
+    sizes: ["a4-highgpu-8g"],
+  },
+  "a4x-highgpu": {
+    gpu: "NVIDIA GB200",
+    vramGb: 186,
+    arch: "arm64",
+    cloud: "gcp",
+    sizes: ["a4x-highgpu-4g"],
+  },
+  "a4x-maxgpu": {
+    gpu: "NVIDIA GB300",
+    vramGb: 279,
+    arch: "arm64",
+    cloud: "gcp",
+    sizes: ["a4x-maxgpu-4g-metal"],
+  },
+  "a5x-highgpu": {
+    gpu: "NVIDIA Vera Rubin",
+    vramGb: 288,
+    arch: "arm64",
+    cloud: "gcp",
+    sizes: ["a5x-highgpu-4g-metal"],
+  },
+  "g4-standard": {
+    gpu: "NVIDIA RTX PRO 6000 Blackwell",
+    vramGb: 96,
+    arch: "x86_64",
+    cloud: "gcp",
+    sizes: [
+      "g4-standard-6", "g4-standard-12", "g4-standard-24", "g4-standard-48",
+      "g4-standard-96", "g4-standard-192", "g4-standard-384",
+    ],
+  },
 };
 
 export const ALL_INSTANCE_TYPES = Object.values(INSTANCE_FAMILIES).flatMap((f) => f.sizes);
@@ -227,7 +329,31 @@ const _GCP_TYPE_TO_FAMILY = Object.fromEntries(
 );
 
 export function familyOf(instanceType) {
-  return _GCP_TYPE_TO_FAMILY[instanceType] ?? instanceType.split(".")[0];
+  if (_GCP_TYPE_TO_FAMILY[instanceType]) return _GCP_TYPE_TO_FAMILY[instanceType];
+  if (instanceType.includes(".")) return instanceType.split(".")[0];
+  // GCP type not in the static catalog (e.g. live-discovered): strip the size.
+  return instanceType.replace(/-\d+g?(-metal)?$/, "");
+}
+
+// Merges live-discovered families (from DescribeInstanceTypes / Compute
+// machineTypes) into a base catalog. Curated metadata in `base` wins; discovery
+// only contributes families and sizes the base doesn't know about. Returns a
+// new object and the list of instance types that were added.
+export function mergeFamilies(base, discovered) {
+  const out = {};
+  for (const [fam, meta] of Object.entries(base)) out[fam] = { ...meta, sizes: [...meta.sizes] };
+  const added = [];
+  const known = new Set(Object.values(out).flatMap((m) => m.sizes));
+  for (const [fam, meta] of Object.entries(discovered || {})) {
+    if (!meta || !Array.isArray(meta.sizes)) continue;
+    const fresh = meta.sizes.filter((s) => typeof s === "string" && !known.has(s));
+    if (!fresh.length) continue;
+    if (out[fam]) out[fam].sizes.push(...fresh);
+    else out[fam] = { ...meta, sizes: fresh, discovered: true };
+    for (const s of fresh) known.add(s);
+    added.push(...fresh);
+  }
+  return { families: out, added };
 }
 
 // Returns "gcp" for GCP families, "aws" for everything else.
@@ -267,6 +393,10 @@ export const REGIONS = {
   "me-central-1":   [25.20,   55.27,  "UAE",            true ],
   "af-south-1":     [-33.92,  18.42,  "Cape Town",      true ],
   "il-central-1":   [32.08,   34.78,  "Tel Aviv",       true ],
+  "ap-east-2":      [25.03,  121.56,  "Taipei",         true ],
+  "ap-southeast-6": [-36.85, 174.76,  "New Zealand",    true ],
+  "ap-southeast-7": [13.75,  100.50,  "Thailand",       true ],
+  "mx-central-1":   [20.59, -100.39,  "Mexico",         true ],
 
   // ---- GCP regions --------------------------------------------------------
   "us-central1":              [41.26,  -95.86,  "Iowa",          false],
@@ -275,22 +405,37 @@ export const REGIONS = {
   "us-east5":                 [39.96,  -82.99,  "Columbus",      false],
   "us-south1":                [32.78,  -96.80,  "Dallas",        false],
   "us-west1":                 [45.60, -121.18,  "Oregon",        false],
+  "us-west2":                 [34.05, -118.24,  "Los Angeles",   false],
+  "us-west3":                 [40.76, -111.89,  "Salt Lake City", false],
   "us-west4":                 [36.17, -115.14,  "Las Vegas",     false],
   "northamerica-northeast1":  [45.50,  -73.57,  "Montréal",      false],
+  "northamerica-northeast2":  [43.65,  -79.38,  "Toronto",       false],
   "southamerica-east1":       [-23.55, -46.63,  "São Paulo",     false],
   "europe-west1":             [50.45,    3.82,  "Belgium",       false],
   "europe-west2":             [51.51,   -0.13,  "London",        false],
   "europe-west3":             [50.11,    8.68,  "Frankfurt",     false],
   "europe-west4":             [53.45,    6.84,  "Netherlands",   false],
   "europe-west6":             [47.37,    8.55,  "Zürich",        false],
+  "europe-west8":             [45.46,    9.19,  "Milan",         false],
   "europe-west9":             [48.86,    2.35,  "Paris",         false],
+  "europe-west10":            [52.52,   13.40,  "Berlin",        false],
+  "europe-west12":            [45.07,    7.69,  "Turin",         false],
+  "europe-north1":            [60.57,   27.19,  "Finland",       false],
+  "europe-southwest1":        [40.42,   -3.70,  "Madrid",        false],
   "asia-east1":               [24.05,  120.55,  "Taiwan",        false],
+  "asia-east2":               [22.30,  114.17,  "Hong Kong",     false],
   "asia-northeast1":          [35.69,  139.69,  "Tokyo",         false],
+  "asia-northeast2":          [34.69,  135.50,  "Osaka",         false],
   "asia-northeast3":          [37.57,  126.98,  "Seoul",         false],
   "asia-south1":              [19.08,   72.88,  "Mumbai",        false],
+  "asia-south2":              [28.61,   77.21,  "Delhi",         false],
   "asia-southeast1":          [ 1.35,  103.82,  "Singapore",     false],
+  "asia-southeast2":          [-6.21,  106.85,  "Jakarta",       false],
   "australia-southeast1":     [-33.87, 151.21,  "Sydney",        false],
-  "me-central1":              [25.20,   55.27,  "Doha",          false],
+  "australia-southeast2":     [-37.81, 144.96,  "Melbourne",     false],
+  "me-central1":              [25.29,   51.53,  "Doha",          false],
+  "me-west1":                 [32.08,   34.78,  "Tel Aviv",      false],
+  "africa-south1":            [-26.20,  28.05,  "Johannesburg",  false],
 };
 
 // GCP regions end with a letter immediately followed by digit(s) (no hyphen before the number).

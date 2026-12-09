@@ -1,6 +1,6 @@
 import {
-  ALL_INSTANCE_TYPES,
   INSTANCE_FAMILIES,
+  mergeFamilies,
   REGIONS,
   GCP_REGIONS,
   cloudOf,
@@ -8,8 +8,22 @@ import {
   isOptIn,
 } from "./catalog.js";
 import { toCsv } from "./format.js";
+import WORLD from "./vendor/world.js";
 
 const api = window.gpuHunter;
+
+// Static catalog + any instance types previously found by live discovery
+// (cached by the main process). Reassigned when discovery finds new types.
+let FAMILIES = INSTANCE_FAMILIES;
+let catalogTs = 0;
+try {
+  const cached = await api.getDiscoveredCatalog();
+  FAMILIES = mergeFamilies(INSTANCE_FAMILIES, cached?.families).families;
+  catalogTs = cached?.ts || 0;
+} catch (e) {
+  console.warn("Could not load discovered instance types:", e);
+}
+const allInstanceTypes = () => Object.values(FAMILIES).flatMap((f) => f.sizes);
 
 // ---- Auto-update banner ---------------------------------------------------
 {
@@ -70,7 +84,7 @@ function debounce(fn, ms) {
 
 // Pre-arch portion of the family spec line; arch is appended separately by callers.
 const familySpec = (meta) =>
-  meta.spec || `${meta.gpu} · ${meta.vramGb} GB`;
+  meta.spec || (meta.vramGb ? `${meta.gpu} · ${meta.vramGb} GB` : meta.gpu || "GPU");
 
 // ---------- Sidebar: build family checkboxes -------------------------------
 const STORAGE_KEY = "gpuhunter:defaults";
@@ -88,74 +102,89 @@ function applyCloudFilter(cloud) {
 }
 
 const familyList = document.getElementById("familyList");
-for (const [fam, meta] of Object.entries(INSTANCE_FAMILIES)) {
-  const det = document.createElement("details");
-  det.className = "family";
-  det.dataset.cloud = cloudOf(meta);
-  det.open = DEFAULT_OPEN_FAMILIES.includes(fam);
-  const initialChecked = DEFAULT_OPEN_FAMILIES.includes(fam);
-  det.innerHTML = `
-    <summary>
-      <span class="caret">›</span>
-      <input type="checkbox" class="famCheck" data-fam="${fam}" ${initialChecked ? "checked" : ""}>
-      <span class="fam-name">${fam}</span>
-      <span class="gpu">${escapeHtml(familySpec(meta))} · ${meta.arch}</span>
-    </summary>
-    <div class="sizes">
-      ${meta.sizes
-        .map(
-          (s) => `<label><input type="checkbox" class="typeCheck" data-fam="${fam}" value="${s}"
-                    ${initialChecked ? "checked" : ""}> ${s}</label>`
-        )
-        .join("")}
-    </div>`;
-  familyList.appendChild(det);
+
+// (Re)builds the sidebar family list from FAMILIES. Keeps the current
+// selection and open/closed state when rebuilding.
+function buildFamilyList() {
+  const hadContent = familyList.children.length > 0;
+  const checked = new Set(selectedTypesAll());
+  const open = new Set(
+    [...familyList.querySelectorAll("details.family[open] .famCheck")].map((c) => c.dataset.fam)
+  );
+  familyList.innerHTML = "";
+  for (const [fam, meta] of Object.entries(FAMILIES)) {
+    const det = document.createElement("details");
+    det.className = "family";
+    det.dataset.cloud = cloudOf(meta);
+    const isDefault = DEFAULT_OPEN_FAMILIES.includes(fam);
+    det.open = hadContent ? open.has(fam) : isDefault;
+    const isChecked = (s) => (hadContent ? checked.has(s) : isDefault);
+    det.innerHTML = `
+      <summary>
+        <span class="caret">›</span>
+        <input type="checkbox" class="famCheck" data-fam="${escapeAttr(fam)}">
+        <span class="fam-name">${escapeHtml(fam)}</span>${
+          meta.discovered
+            ? '<span class="badge-new" title="Current-generation family that is newer than this release\'s built-in list — found by live discovery">new</span>'
+            : ""
+        }
+        <span class="gpu">${escapeHtml(familySpec(meta))} · ${escapeHtml(meta.arch || "")}</span>
+      </summary>
+      <div class="sizes">
+        ${meta.sizes
+          .map(
+            (s) => `<label><input type="checkbox" class="typeCheck" data-fam="${escapeAttr(fam)}" value="${escapeAttr(s)}"
+                      ${isChecked(s) ? "checked" : ""}> ${escapeHtml(s)}</label>`
+          )
+          .join("")}
+      </div>`;
+    familyList.appendChild(det);
+  }
+
+  // Family-master checkboxes: stop click from toggling <details>, propagate to children.
+  for (const cb of familyList.querySelectorAll(".famCheck")) {
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", () => {
+      const fam = cb.dataset.fam;
+      for (const c of familyList.querySelectorAll(`.typeCheck[data-fam="${CSS.escape(fam)}"]`)) {
+        c.checked = cb.checked;
+      }
+      cb.indeterminate = false;
+    });
+  }
+  // Individual size checkboxes bubble state to their family.
+  for (const cb of familyList.querySelectorAll(".typeCheck")) {
+    cb.addEventListener("change", () => updateFamilyState(cb.dataset.fam));
+  }
+  for (const fam of Object.keys(FAMILIES)) updateFamilyState(fam);
+  // The radio is the source of truth for what the sidebar shows.
+  applyCloudFilter(document.querySelector('input[name="cloud"]:checked')?.value || state.cloud);
+}
+
+function selectedTypesAll() {
+  return [...familyList.querySelectorAll(".typeCheck:checked")].map((e) => e.value);
 }
 
 function updateFamilyState(fam) {
-  const children = [...document.querySelectorAll(`.typeCheck[data-fam="${fam}"]`)];
+  const children = [...familyList.querySelectorAll(`.typeCheck[data-fam="${CSS.escape(fam)}"]`)];
   const checked = children.filter((c) => c.checked).length;
-  const famCheck = document.querySelector(`.famCheck[data-fam="${fam}"]`);
+  const famCheck = familyList.querySelector(`.famCheck[data-fam="${CSS.escape(fam)}"]`);
   if (!famCheck) return;
-  if (checked === 0) {
-    famCheck.checked = false;
-    famCheck.indeterminate = false;
-  } else if (checked === children.length) {
-    famCheck.checked = true;
-    famCheck.indeterminate = false;
-  } else {
-    famCheck.checked = false;
-    famCheck.indeterminate = true;
-  }
+  famCheck.checked = checked > 0 && checked === children.length;
+  famCheck.indeterminate = checked > 0 && checked < children.length;
 }
 
-// Wire family-master checkboxes: stop click from toggling <details>, propagate to children.
-for (const cb of document.querySelectorAll(".famCheck")) {
-  cb.addEventListener("click", (e) => e.stopPropagation());
-  cb.addEventListener("change", () => {
-    const fam = cb.dataset.fam;
-    const want = cb.checked;
-    for (const c of document.querySelectorAll(`.typeCheck[data-fam="${fam}"]`)) {
-      c.checked = want;
-    }
-    cb.indeterminate = false;
-  });
-}
-
-// Wire individual size checkboxes to bubble state to family.
-for (const cb of document.querySelectorAll(".typeCheck")) {
-  cb.addEventListener("change", () => updateFamilyState(cb.dataset.fam));
-}
+buildFamilyList();
 
 document.getElementById("selectAll").addEventListener("click", () => {
   for (const el of document.querySelectorAll(".typeCheck"))
     if (!el.closest(".family").hidden) el.checked = true;
-  for (const fam of Object.keys(INSTANCE_FAMILIES)) updateFamilyState(fam);
+  for (const fam of Object.keys(FAMILIES)) updateFamilyState(fam);
 });
 document.getElementById("clearAll").addEventListener("click", () => {
   for (const el of document.querySelectorAll(".typeCheck"))
     if (!el.closest(".family").hidden) el.checked = false;
-  for (const fam of Object.keys(INSTANCE_FAMILIES)) updateFamilyState(fam);
+  for (const fam of Object.keys(FAMILIES)) updateFamilyState(fam);
 });
 
 function selectedTypes() {
@@ -169,14 +198,55 @@ for (const radio of document.querySelectorAll('input[name="cloud"]')) {
   radio.addEventListener("change", () => {
     state.cloud = radio.value;
     applyCloudFilter(radio.value);
-    for (const fam of Object.keys(INSTANCE_FAMILIES)) updateFamilyState(fam);
+    for (const fam of Object.keys(FAMILIES)) updateFamilyState(fam);
   });
 }
-// Apply initial state (AWS default).
-applyCloudFilter("aws");
+// ---------- Live instance-type discovery -----------------------------------
+// New GPU types are picked up from the cloud APIs instead of a hand-maintained
+// list: automatically once a day, or on demand via "↻ Discover".
+const CATALOG_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const refreshTypesBtn = document.getElementById("refreshTypes");
 
-// Initialize family-check tri-state for the default selections.
-for (const fam of Object.keys(INSTANCE_FAMILIES)) updateFamilyState(fam);
+async function refreshInstanceTypes({ manual = false } = {}) {
+  const cloud = document.querySelector('input[name="cloud"]:checked')?.value || "aws";
+  const gcpProjectId = document.getElementById("gcpProjectId").value.trim() || null;
+  refreshTypesBtn.disabled = true;
+  if (manual) setStatus("Looking for new GPU instance types…");
+  try {
+    const res = await api.refreshCatalog({
+      cloud,
+      profile: document.getElementById("profile").value.trim() || null,
+      gcpProjectId,
+      gcpKeyFile: document.getElementById("gcpKeyFile").value.trim() || null,
+    });
+    const { families, added } = mergeFamilies(INSTANCE_FAMILIES, res.families);
+    const before = new Set(allInstanceTypes());
+    const newNow = added.filter((t) => !before.has(t));
+    FAMILIES = families;
+    if (newNow.length) {
+      buildFamilyList();
+      populateProbeTypes();
+      setStatus(
+        `Found ${newNow.length} new GPU instance type${newNow.length === 1 ? "" : "s"}: ${newNow.slice(0, 6).join(", ")}${newNow.length > 6 ? "…" : ""}`,
+        "ok"
+      );
+    } else if (manual) {
+      setStatus(
+        res.errors?.length
+          ? `Type discovery: ${res.errors.map((e) => e.message).join(" · ")}`
+          : "Instance list is up to date.",
+        res.errors?.length ? "error" : "ok"
+      );
+    }
+    if (res.errors?.length) console.warn("Type discovery warnings:", res.errors);
+  } catch (e) {
+    if (manual) setStatus(`Type discovery failed: ${cleanIpcError(e)}`, "error");
+    else console.warn("Type discovery failed:", e);
+  } finally {
+    refreshTypesBtn.disabled = false;
+  }
+}
+refreshTypesBtn.addEventListener("click", () => refreshInstanceTypes({ manual: true }));
 
 // ---------- Tabs -----------------------------------------------------------
 for (const tab of document.querySelectorAll(".tab")) {
@@ -193,45 +263,52 @@ for (const tab of document.querySelectorAll(".tab")) {
 }
 
 // ---------- Theme ----------------------------------------------------------
-const TILE_URLS = {
-  dark: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-  light: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-};
-
 function currentTheme() {
   return document.documentElement.getAttribute("data-theme") || "dark";
 }
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   try { localStorage.setItem(THEME_KEY, theme); } catch {}
-  if (tileLayer && map) {
-    map.removeLayer(tileLayer);
-    tileLayer = L.tileLayer(TILE_URLS[theme], {
-      attribution: "© OpenStreetMap contributors © CARTO",
-      subdomains: "abcd",
-      maxZoom: 9,
-    }).addTo(map);
-  }
+  if (countryLayer) countryLayer.setStyle(countryStyle());
 }
 document.getElementById("themeToggle").addEventListener("click", () => {
   applyTheme(currentTheme() === "dark" ? "light" : "dark");
 });
 
 // ---------- Map ------------------------------------------------------------
+// The basemap is bundled (Natural Earth country outlines, renderer/vendor/world.js)
+// and drawn as vectors — no tile server, API key, or network needed, and it
+// follows the app theme. Colors come from the --map-land / --map-border CSS vars.
 let map;
 let regionLayer;
-let tileLayer;
+let countryLayer;
+
+function countryStyle() {
+  const css = getComputedStyle(document.documentElement);
+  return {
+    fillColor: css.getPropertyValue("--map-land").trim() || "#1b2029",
+    fillOpacity: 1,
+    color: css.getPropertyValue("--map-border").trim() || "#2c3340",
+    weight: 0.6,
+  };
+}
+
 function ensureMap() {
   if (map) return;
   map = L.map("map", {
-    worldCopyJump: true,
     zoomControl: true,
     attributionControl: true,
+    minZoom: 2,
+    maxZoom: 7,
+    maxBounds: [[-75, -200], [85, 200]],
+    maxBoundsViscosity: 1,
   }).setView([25, 10], 2);
-  tileLayer = L.tileLayer(TILE_URLS[currentTheme()], {
-    attribution: "© OpenStreetMap contributors © CARTO",
-    subdomains: "abcd",
-    maxZoom: 9,
+  map.attributionControl.setPrefix(false);
+  countryLayer = L.geoJSON(WORLD, {
+    style: countryStyle,
+    interactive: false,
+    renderer: L.canvas({ padding: 0.5 }),
+    attribution: "Natural Earth",
   }).addTo(map);
   regionLayer = L.layerGroup().addTo(map);
 }
@@ -761,7 +838,16 @@ function populateManualForm() {
   probeManualRegion.innerHTML = regions
     .map((r) => `<option value="${r}">${escapeHtml(regionLabel(r))}</option>`)
     .join("");
-  probeType.innerHTML = ALL_INSTANCE_TYPES.map((t) => `<option>${t}</option>`).join("");
+  populateProbeTypes();
+}
+
+// Rebuilds only the instance-type list (e.g. after discovery), keeping the
+// current choice — the region/AZ selects are left untouched.
+function populateProbeTypes() {
+  const prev = probeType.value;
+  const types = allInstanceTypes();
+  probeType.innerHTML = types.map((t) => `<option>${escapeHtml(t)}</option>`).join("");
+  if (prev && types.includes(prev)) probeType.value = prev;
 }
 populateManualForm();
 
@@ -865,13 +951,9 @@ function renderProbeQueue() {
       const probing = it.status === "probing";
       const statusHtml = renderQueueStatus(it);
       const cloud = it.cloud === "gcp" ? "gcp" : "aws";
-      // GCP probes are dry-runs that always validate a single instance.
-      const countCell =
-        cloud === "gcp"
-          ? `<span class="muted" title="GCP dry-run always validates a single instance">1</span>`
-          : `<input type="number" class="countInput" min="1" max="64" value="${it.count}"${
-              probing ? " disabled" : ""
-            }>`;
+      const countCell = `<input type="number" class="countInput" min="1" max="64" value="${it.count}"${
+        probing ? " disabled" : ""
+      }>`;
       return `<tr data-id="${escapeAttr(it.id)}">
         <td><span class="pill ${cloud}">${cloud.toUpperCase()}</span></td>
         <td>${escapeHtml(regionLabel(it.region))}</td>
@@ -890,6 +972,17 @@ function renderProbeQueue() {
     .join("");
 }
 
+// Pill label per probe outcome. AWS "ok" is a real capacity hit; GCP "ok"
+// means the offering + quota checks passed (not a capacity guarantee).
+const PROBE_PILLS = {
+  ok:            (it) => [it.cloud === "gcp" ? "checks pass" : "available", "yes"],
+  capacity:      () => ["no capacity", "no"],
+  quota:         () => ["quota too low", "warn"],
+  unverified:    () => ["quota unverified", "warn"],
+  "not-offered": () => ["not offered", "no"],
+  error:         () => ["error", "warn"],
+};
+
 function renderQueueStatus(it) {
   switch (it.status) {
     case "pending":
@@ -897,13 +990,13 @@ function renderQueueStatus(it) {
     case "probing":
       return `<div class="statusCell"><span class="spinner-sm"></span><span class="muted">probing…</span></div>`;
     case "ok":
-      return `<div class="statusCell"><span class="pill yes">available</span><span class="msg" title="${escapeAttr(
+    case "err": {
+      const reason = it.reason || (it.status === "ok" ? "ok" : "error");
+      const [label, cls] = (PROBE_PILLS[reason] || PROBE_PILLS.error)(it);
+      return `<div class="statusCell"><span class="pill ${cls}">${label}</span><span class="msg" title="${escapeAttr(
         it.message
-      )}">${escapeAttr(it.message)}</span></div>`;
-    case "err":
-      return `<div class="statusCell"><span class="pill no">no capacity</span><span class="msg" title="${escapeAttr(
-        it.message
-      )}">${escapeAttr(it.message)}</span></div>`;
+      )}">${escapeHtml(it.message)}</span></div>`;
+    }
   }
   return "";
 }
@@ -965,6 +1058,7 @@ async function probeOne(id) {
   const item = probeQueue.find((q) => q.id === id);
   if (!item) return;
   item.status = "probing";
+  item.reason = null;
   item.message = "";
   renderProbeQueue();
   try {
@@ -993,10 +1087,12 @@ async function probeOne(id) {
       });
     }
     item.status = res.success ? "ok" : "err";
+    item.reason = res.reason;
     item.message = res.message;
   } catch (e) {
     item.status = "err";
-    item.message = e.message || String(e);
+    item.reason = "error";
+    item.message = cleanIpcError(e);
   }
   renderProbeQueue();
 }
@@ -1205,7 +1301,11 @@ function applySidebarState(d) {
   document.getElementById("includeOptIn").checked = !!d.includeOptIn;
   if (d.cloud) {
     const r = document.querySelector(`input[name="cloud"][value="${d.cloud}"]`);
-    if (r) { r.checked = true; applyCloudFilter(d.cloud); }
+    if (r) {
+      r.checked = true;
+      state.cloud = d.cloud;
+      applyCloudFilter(d.cloud);
+    }
   }
   if (d.mode) {
     const r = document.querySelector(`input[name="mode"][value="${d.mode}"]`);
@@ -1214,7 +1314,7 @@ function applySidebarState(d) {
   if (Array.isArray(d.selectedTypes)) {
     const want = new Set(d.selectedTypes);
     for (const el of document.querySelectorAll(".typeCheck")) el.checked = want.has(el.value);
-    for (const fam of Object.keys(INSTANCE_FAMILIES)) updateFamilyState(fam);
+    for (const fam of Object.keys(FAMILIES)) updateFamilyState(fam);
   }
 }
 
@@ -1232,6 +1332,8 @@ function applyProbeDefaults(d) {
   applySidebarState(d);
   applyProbeDefaults(d);
   loadScanCache();
+  // Auto-discover new GPU types in the background once a day.
+  if (Date.now() - (catalogTs || 0) > CATALOG_MAX_AGE_MS) refreshInstanceTypes();
 })();
 
 // ---------- Defaults modal ------------------------------------------------
@@ -1264,23 +1366,23 @@ function populateModalRegions(selected) {
 function populateModalTypes(selected) {
   const want = new Set(selected || []);
   prefTypesRoot.innerHTML = "";
-  for (const [fam, meta] of Object.entries(INSTANCE_FAMILIES)) {
+  for (const [fam, meta] of Object.entries(FAMILIES)) {
     const det = document.createElement("details");
     det.className = "family";
     det.innerHTML = `
       <summary>
         <span class="caret">›</span>
-        <input type="checkbox" class="prefFamCheck" data-fam="${fam}">
-        <span class="fam-name">${fam}</span>
-        <span class="gpu">${escapeHtml(familySpec(meta))} · ${meta.arch}</span>
+        <input type="checkbox" class="prefFamCheck" data-fam="${escapeAttr(fam)}">
+        <span class="fam-name">${escapeHtml(fam)}</span>
+        <span class="gpu">${escapeHtml(familySpec(meta))} · ${escapeHtml(meta.arch || "")}</span>
       </summary>
       <div class="sizes">
         ${meta.sizes
           .map(
             (s) =>
-              `<label><input type="checkbox" class="prefTypeCheck" data-fam="${fam}" value="${s}"${
+              `<label><input type="checkbox" class="prefTypeCheck" data-fam="${escapeAttr(fam)}" value="${escapeAttr(s)}"${
                 want.has(s) ? " checked" : ""
-              }> ${s}</label>`
+              }> ${escapeHtml(s)}</label>`
           )
           .join("")}
       </div>`;
@@ -1292,20 +1394,20 @@ function populateModalTypes(selected) {
     cb.addEventListener("change", () => {
       const fam = cb.dataset.fam;
       const w = cb.checked;
-      for (const c of prefTypesRoot.querySelectorAll(`.prefTypeCheck[data-fam="${fam}"]`)) c.checked = w;
+      for (const c of prefTypesRoot.querySelectorAll(`.prefTypeCheck[data-fam="${CSS.escape(fam)}"]`)) c.checked = w;
       cb.indeterminate = false;
     });
   }
   for (const cb of prefTypesRoot.querySelectorAll(".prefTypeCheck")) {
     cb.addEventListener("change", () => updatePrefFamilyState(cb.dataset.fam));
   }
-  for (const fam of Object.keys(INSTANCE_FAMILIES)) updatePrefFamilyState(fam);
+  for (const fam of Object.keys(FAMILIES)) updatePrefFamilyState(fam);
 }
 
 function updatePrefFamilyState(fam) {
-  const children = [...prefTypesRoot.querySelectorAll(`.prefTypeCheck[data-fam="${fam}"]`)];
+  const children = [...prefTypesRoot.querySelectorAll(`.prefTypeCheck[data-fam="${CSS.escape(fam)}"]`)];
   const checked = children.filter((c) => c.checked).length;
-  const cb = prefTypesRoot.querySelector(`.prefFamCheck[data-fam="${fam}"]`);
+  const cb = prefTypesRoot.querySelector(`.prefFamCheck[data-fam="${CSS.escape(fam)}"]`);
   if (!cb) return;
   if (checked === 0) { cb.checked = false; cb.indeterminate = false; }
   else if (checked === children.length) { cb.checked = true; cb.indeterminate = false; }

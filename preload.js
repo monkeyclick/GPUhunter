@@ -11,6 +11,10 @@ contextBridge.exposeInMainWorld("gpuHunter", {
     return () => ipcRenderer.removeListener("scan:progress", listener);
   },
 
+  // Live instance-type discovery (cached in the user-data folder)
+  getDiscoveredCatalog: () => ipcRenderer.invoke("catalog:get"),
+  refreshCatalog: (opts) => ipcRenderer.invoke("catalog:refresh", opts),
+
   // Probing + AZ lookup
   getAzIdMap: (args) => ipcRenderer.invoke("aws:getAzIdMap", args),
   probe: (args) => ipcRenderer.invoke("aws:probe", args),
