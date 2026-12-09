@@ -1,11 +1,27 @@
 {
   "name": "gpu-hunter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Find GPU instance capacity across AWS and GCP — regions, AZs, and live probing.",
+  "keywords": [
+    "gpu",
+    "aws",
+    "gcp",
+    "ec2",
+    "capacity",
+    "spot",
+    "h100",
+    "b200",
+    "cloud",
+    "cli"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/monkeyclick/GPUhunter.git"
+  },
+  "homepage": "https://github.com/monkeyclick/GPUhunter#readme",
+  "bugs": {
+    "url": "https://github.com/monkeyclick/GPUhunter/issues"
   },
   "main": "main.js",
   "bin": {
@@ -62,6 +78,13 @@
             "x64",
             "arm64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ]
     },
@@ -75,7 +98,8 @@
     "publish": {
       "provider": "github",
       "owner": "monkeyclick",
-      "repo": "GPUhunter"
+      "repo": "GPUhunter",
+      "releaseType": "draft"
     }
   },
   "dependencies": {

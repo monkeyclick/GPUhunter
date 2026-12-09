@@ -17,7 +17,10 @@ npm start                                   # desktop app
 node cli.js scan --families g6e,p5 --cloud aws   # or the CLI
 ```
 
-Needs Node.js 22.12+ and working AWS and/or GCP credentials (see [Prerequisites](#prerequisites)).
+Or grab the desktop app from [Releases](../../releases), or run the CLI straight from npm:
+`npx gpu-hunter scan --families g6e --cloud aws`.
+
+Needs Node.js 22.12+ (source / CLI) and working AWS and/or GCP credentials (see [Prerequisites](#prerequisites)).
 
 ## What it does
 
@@ -117,9 +120,9 @@ Download the latest `.dmg` (macOS), `.exe` (Windows), or `.AppImage` (Linux) fro
 [Releases page](../../releases) — CI builds them for every version tag. Installed apps update
 themselves when a new version is published.
 
-> **Note (macOS):** auto-update requires code-signed builds. Until releases are signed with an
-> Apple Developer ID, macOS users need to download new versions manually (and right-click →
-> Open to bypass Gatekeeper on first launch). Windows and Linux auto-update normally.
+> **macOS:** releases are signed with an Apple Developer ID and notarized, so they open normally
+> and update themselves. **Windows:** builds aren't code-signed yet, so SmartScreen may warn on
+> first run — choose *More info → Run anyway*.
 
 ---
 
@@ -193,12 +196,13 @@ N1 VMs with attached GPUs (T4/V100/P4) are not yet covered.
 A headless CLI ships alongside the desktop app — same scan and probe logic, no window. Useful for scripting, CI, and remote shells. Requires **Node 22.12+**.
 
 ```bash
-node cli.js --help                                   # from a source checkout
-npm install -g github:monkeyclick/GPUhunter          # or install the `gpuhunter` command globally
+npx gpu-hunter --help            # run without installing
+npm install -g gpu-hunter        # or install the `gpuhunter` command
 gpuhunter --help
+node cli.js --help               # from a source checkout
 ```
 
-The global install pulls only the CLI and the cloud SDKs (about 31 kB of GPU Hunter code), not Electron.
+The npm package contains only the CLI and the cloud SDKs (about 31 kB of GPU Hunter code), not Electron.
 
 It uses the **same credentials** as the GUI: AWS via `--profile` or the default credential chain, GCP via `--gcp-project` plus Application Default Credentials or `--gcp-key`.
 
@@ -342,7 +346,7 @@ Click the ⚙ icon to open the Defaults modal:
 | `Could not load the default credentials` (GCP) | Run `gcloud auth application-default login`, or point the key-file field / `--gcp-key` at a service-account JSON. |
 | `Permission denied (HTTP 403)` (GCP) | Give the account `roles/compute.viewer` on the project and make sure the Compute Engine API is enabled. |
 | A brand-new instance type is missing | Click **↻ Discover** (app) or add `--live` (CLI). |
-| macOS says the app is damaged / unidentified | Builds aren't notarized yet. Right-click → **Open** the first time. |
+| macOS says the app is damaged / unidentified | Use a release from 0.2.0 on (signed and notarized). Older builds: right-click → **Open** the first time. |
 
 ---
 
@@ -392,8 +396,20 @@ npm run dist:linux  # Linux .AppImage
 npm run release     # all platforms + publish to GitHub Releases
 ```
 
-Pushing a `v*` tag builds all three platforms in CI and publishes them to GitHub Releases, which
+Pushing a `v*` tag (matching `version` in `package.json`) builds all three platforms in CI, uploads
+them to a draft GitHub Release, and publishes the release once every platform succeeded — which
 triggers the in-app auto-updater for existing installs.
+
+macOS signing and notarization use these repository secrets (the build is unsigned if they're absent):
+
+| Secret | What |
+|---|---|
+| `CSC_LINK` | Developer ID Application certificate, exported as `.p12`, base64-encoded |
+| `CSC_KEY_PASSWORD` | The `.p12` export password |
+| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect API key (contents of the `.p8`), its Key ID, and Issuer ID |
+| *or* `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Apple ID notarization instead of an API key |
+
+The CLI is published to npm separately: `npm publish` from a clean checkout of the release tag.
 
 ---
 
